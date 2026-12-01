@@ -829,6 +829,8 @@ export function apply(ctx) {
         task: tasks[0] ?? null,
         tasks,
         presets: PRESETS,
+        prompt: readPrompt(),
+        promptDefault: DEFAULT_PROMPT,
         files: { prompt: file('prompt.md'), agenda: file('agenda.md'), journal: file('journal.md') },
         error: lastError,
       };
@@ -932,6 +934,19 @@ export function apply(ctx) {
                 mutate.plan = planFromHours(parseHours(hours));
               }
             }
+            // prompt=<text> rewrites what a wake-up says; promptReset=1 goes
+            // back to the built-in text. A blank body means "reset".
+            const promptParam = url.searchParams.get('prompt');
+            if (promptParam !== null) {
+              const text = promptParam.trim();
+              ensureFiles();
+              writeFileSync(file('prompt.md'), `${text.length === 0 ? DEFAULT_PROMPT : text}\n`, 'utf8');
+            }
+            const promptReset = url.searchParams.get('promptReset');
+            if (promptReset === '1') {
+              ensureFiles();
+              writeFileSync(file('prompt.md'), `${DEFAULT_PROMPT}\n`, 'utf8');
+            }
             const cadence = url.searchParams.get('cadence');
             if (cadence !== null && Object.hasOwn(PRESETS, cadence)) {
               mutate.plan = normalizePlan(PRESETS[cadence], PRESETS.normal);
@@ -1010,8 +1025,8 @@ export function apply(ctx) {
         properties: {
           action: {
             type: 'string',
-            enum: ['status', 'sessions', 'bind', 'select', 'enable', 'disable', 'plan', 'hours', 'wake', 'read_agenda', 'append_journal'],
-            description: 'status 看状态；sessions 列出可选会话；bind 把当前会话加进苏醒地点；select 直接指定会话 id 列表；enable/disable 开关；plan 设置某个会话的时间表（时间段 + 间隔 + 是否按星期分开）；hours 用整点快速设；wake 立刻醒一次；read_agenda 读我的待办；append_journal 往日记里追一条。',
+            enum: ['status', 'sessions', 'bind', 'select', 'enable', 'disable', 'plan', 'hours', 'wake', 'read_agenda', 'append_journal', 'read_prompt', 'write_prompt'],
+            description: 'status 看状态；sessions 列出可选会话；bind 把当前会话加进苏醒地点；select 直接指定会话 id 列表；enable/disable 开关；plan 设置某个会话的时间表（时间段 + 间隔 + 是否按星期分开）；hours 用整点快速设；wake 立刻醒一次；read_agenda 读我的待办；append_journal 往日记里追一条；read_prompt 看醒来时收到的提示词；write_prompt 改它（醒来后干什么，就写在这里）。',
           },
           hours: {
             type: 'array',
@@ -1071,7 +1086,7 @@ export function apply(ctx) {
           },
           text: {
             type: 'string',
-            description: 'append_journal 的内容。',
+            description: 'append_journal 追进日记的内容；write_prompt 时是要写入的新提示词（留空表示恢复默认）。',
           },
         },
         required: ['action'],
@@ -1181,6 +1196,22 @@ export function apply(ctx) {
           }
           case 'read_agenda':
             return { agenda: readFileSync(file('agenda.md'), 'utf8') };
+          case 'read_prompt':
+            return { prompt: readPrompt(), file: file('prompt.md'), default: DEFAULT_PROMPT };
+          case 'write_prompt': {
+            const text = typeof args.text === 'string' ? args.text.trim() : '';
+            ensureFiles();
+            writeFileSync(file('prompt.md'), `${text.length === 0 ? DEFAULT_PROMPT : text}\n`, 'utf8');
+            // Existing tasks carry the old text, so re-plan them right away.
+            const state = readState();
+            let outcome = { changed: 'none' };
+            try {
+              outcome = await reconcile(scope.schedule, state);
+            } catch (error) {
+              outcome = { changed: 'failed', error: error instanceof Error ? error.message : String(error) };
+            }
+            return { prompt: readPrompt(), file: file('prompt.md'), outcome };
+          }
           case 'append_journal': {
             const text = typeof args.text === 'string' ? args.text.trim() : '';
             if (text.length === 0) return { error: 'empty text' };
