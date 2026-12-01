@@ -42,6 +42,12 @@ window.__ModuleLoader__.load({
       sessionsHint: '勾上哪个，就在哪个会话里自己开口。可以多选；取消勾选就撤掉那里的闹钟。',
       live: '在线',
       noSessions: '还没读到会话。',
+      promptTitle: '醒来以后干什么',
+      promptHint: '每次醒来收到的就是这段字。改它，等于改我醒来时的默认动作。',
+      promptSave: '存下来',
+      promptReset: '恢复默认',
+      promptSaved: '已存',
+      promptUnsaved: '改过还没存',
       turns: '{count} 轮',
       updated: '{time} 动过',
       presetsTitle: '预设',
@@ -117,6 +123,12 @@ window.__ModuleLoader__.load({
       sessionsHint: 'Tick a session and I speak up there. Several are fine; unticking removes that alarm.',
       live: 'Live',
       noSessions: 'No session read yet.',
+      promptTitle: 'What a wake-up says',
+      promptHint: 'This is the text I receive each time I wake. Edit it to change what I do by default.',
+      promptSave: 'Save',
+      promptReset: 'Restore default',
+      promptSaved: 'Saved',
+      promptUnsaved: 'Edited, not saved',
       turns: '{count} turns',
       updated: 'active {time}',
       presetsTitle: 'Presets',
@@ -215,6 +227,12 @@ window.__ModuleLoader__.load({
       '.dshsp-link{border:none;background:transparent;color:var(--dsw-alias-brand-primary);font-size:12px;line-height:18px;cursor:pointer;padding:3px 6px;border-radius:6px}',
       '.dshsp-link:hover{background:var(--dsw-alias-bg-layer-2)}',
       '.dshsp-hint{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}',
+      '.dshsp-memo{width:100%;box-sizing:border-box;min-height:150px;resize:vertical;padding:10px 12px;border-radius:10px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font-size:12px;line-height:19px;font-family:inherit}',
+      '.dshsp-memo:focus{outline:none;border-color:var(--dsw-alias-brand-primary)}',
+      '.dshsp-memoFoot{display:flex;align-items:center;gap:10px;flex-wrap:wrap}',
+      '.dshsp-primary{border:none;border-radius:8px;padding:6px 14px;font-size:12px;line-height:18px;cursor:pointer;background:var(--dsw-alias-brand-primary);color:var(--dsw-alias-label-inverse,#fff)}',
+      '.dshsp-primary:disabled{opacity:.5;cursor:default}',
+      '.dshsp-memoState{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}',
       '.dshsp-error{font-size:12px;line-height:18px;color:var(--dsw-alias-state-error-primary)}',
       '.dshsp-foot{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}',
       '.dshsp-sessions{display:flex;flex-direction:column;gap:2px;max-height:280px;overflow-y:auto}',
@@ -555,6 +573,10 @@ window.__ModuleLoader__.load({
           }));
         },
         setPlace: (place) => write({ place }),
+        // prompt=<text> rewrites what a wake-up says; 'reset' goes back to the
+        // built-in text (the host writes the file and re-plans the tasks).
+        setPrompt: (text) =>
+          write(text === 'reset' ? { promptReset: '1' } : { prompt: text }),
         // Tick a session: repaint the box at once, then let the host re-plan.
         toggleSession: (id) => {
           const targets = targetsOf();
@@ -968,6 +990,7 @@ window.__ModuleLoader__.load({
       const inSettings = typeof props.close === 'function';
       const snapshot = useStore(store);
       const data = snapshot.data;
+      const hostPrompt = typeof data?.prompt === 'string' ? data.prompt : '';
       const state = data?.state ?? null;
       const task = data?.task ?? null;
       const enabled = state?.enabled === true;
@@ -978,6 +1001,16 @@ window.__ModuleLoader__.load({
       const bound = targets.length > 0;
       const [expanded, setExpanded] = React.useState(null);
       const [focusDays, setFocusDays] = React.useState([1, 2, 3, 4, 5]);
+      // The wake-up text is edited locally and only written on Save. `memoBase`
+      // remembers what the host last confirmed, so an idle repoll never wipes
+      // what the owner is in the middle of typing.
+      const [memo, setMemo] = React.useState(hostPrompt);
+      const [memoBase, setMemoBase] = React.useState(hostPrompt);
+      React.useEffect(() => {
+        if (memoBase === hostPrompt) return;
+        setMemoBase(hostPrompt);
+        setMemo(hostPrompt);
+      }, [hostPrompt]);
       const sessions = Array.isArray(snapshot.sessions) ? snapshot.sessions : [];
       const activeTasks = Array.isArray(data?.tasks) ? data.tasks.filter((entry) => entry.status === 'active') : [];
       const place = state?.place === 'settings' ? 'settings' : 'sidebar';
@@ -997,6 +1030,9 @@ window.__ModuleLoader__.load({
         parts.push(nextAt === null ? t('none') : t('next', { time: nextAt }));
         headline = parts.join(' · ');
       }
+
+      const memoDirty = memo !== hostPrompt;
+      const memoStateText = memoDirty ? t('promptUnsaved') : t('promptSaved');
 
       const choosePlace = (next) => {
         if (next === place) return;
@@ -1073,6 +1109,39 @@ window.__ModuleLoader__.load({
               h('span', null, headline),
             ),
             snapshot.error !== null ? h('div', { className: 'dshsp-error', role: 'alert' }, t('failed', { message: snapshot.error })) : null,
+          ),
+          h(
+            'div',
+            { className: 'dshsp-card' },
+            h('div', { className: 'dshsp-cardHead' }, h('div', { className: 'dshsp-cardTitle' }, t('promptTitle'))),
+            h('div', { className: 'dshsp-hint' }, t('promptHint')),
+            h('textarea', {
+              className: 'dshsp-memo',
+              value: memo,
+              spellCheck: false,
+              disabled: running,
+              onChange: (event) => setMemo(event.target.value),
+            }),
+            h(
+              'div',
+              { className: 'dshsp-memoFoot' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dshsp-primary',
+                  disabled: running || !memoDirty,
+                  onClick: () => store.setPrompt(memo),
+                },
+                t('promptSave'),
+              ),
+              h(
+                'button',
+                { type: 'button', className: 'dshsp-link', disabled: running, onClick: () => store.setPrompt('reset') },
+                t('promptReset'),
+              ),
+              h('span', { className: 'dshsp-memoState' }, memoStateText),
+            ),
           ),
           h(
             'div',
